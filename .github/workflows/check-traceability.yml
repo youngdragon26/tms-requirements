@@ -1,0 +1,28 @@
+﻿name: Check Traceability
+on:
+  schedule:
+    - cron: '0 1 * * 1'
+permissions:
+  issues: read
+jobs:
+  traceability:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/github-script@v7
+        with:
+          script: |
+            const issues = await github.paginate(github.rest.issues.listForRepo, {
+              ...context.repo, state: 'all', per_page: 100
+            });
+            const byNumber = new Map(issues.filter(i => !i.pull_request).map(i => [i.number, i]));
+            for (const uc of byNumber.values()) {
+              if (!uc.labels.some(l => l.name === 'use-case')) continue;
+              const refs = [...(uc.body || '').matchAll(/#(\d+)\b/g)];
+              const linked = refs.some(([, n]) => {
+                const parent = byNumber.get(Number(n));
+                const id = parent?.title.match(/\bFEAT-\d+\b/i)?.[0];
+                return id && parent.labels.some(l => l.name === 'feature') &&
+                  uc.body.includes(id);
+              });
+              if (!linked) core.setFailed('UC #' + uc.number + ' thiếu liên kết FEAT');
+            }
